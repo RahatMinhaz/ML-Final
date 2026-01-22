@@ -1,53 +1,67 @@
 import gradio as gr
 import pandas as pd
 import numpy as np
+import pickle
+import os
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.model_selection import train_test_split
 import warnings
 warnings.filterwarnings('ignore')
 
-def load_and_train_model():
-    try:
-        df = pd.read_csv('vgsales.csv')
-        df['Year'] = df['Year'].fillna(df['Year'].median())
-        df['Publisher'] = df['Publisher'].fillna('Unknown')
-        features = ['NA_Sales', 'EU_Sales', 'JP_Sales', 'Other_Sales']
-        X = df[features]
-        y = df['Global_Sales']
-        model = RandomForestRegressor(n_estimators=50, random_state=42)
-        model.fit(X, y)
-        return model, df
-    except Exception as e:
-        return None, None
+def train_and_save_model():
+    df = pd.read_csv('vgsales.csv')
+    df['Year'] = df['Year'].fillna(df['Year'].median())
+    df['Publisher'] = df['Publisher'].fillna('Unknown')
+    
+    features = ['NA_Sales', 'EU_Sales', 'JP_Sales', 'Other_Sales']
+    X = df[features]
+    y = df['Global_Sales']
+    
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+    
+    model = RandomForestRegressor(n_estimators=100, random_state=42)
+    model.fit(X_train, y_train)
+    
+    with open('model.pkl', 'wb') as f:
+        pickle.dump(model, f)
+    
+    with open('game_data.pkl', 'wb') as f:
+        pickle.dump(df, f)
+    
+    return model, df
 
-model, game_data = load_and_train_model()
+def load_model():
+    if os.path.exists('model.pkl') and os.path.exists('game_data.pkl'):
+        with open('model.pkl', 'rb') as f:
+            model = pickle.load(f)
+        with open('game_data.pkl', 'rb') as f:
+            game_data = pickle.load(f)
+        return model, game_data
+    return None, None
+
+model, game_data = load_model()
+if model is None:
+    model, game_data = train_and_save_model()
 
 def predict_sales(na_sales, eu_sales, jp_sales, other_sales):
-    if model is None:
-        total = na_sales + eu_sales + jp_sales + other_sales
-        return f"${total:.2f} million"
+    input_data = [[na_sales, eu_sales, jp_sales, other_sales]]
+    prediction = model.predict(input_data)[0]
     
-    try:
-        input_data = [[na_sales, eu_sales, jp_sales, other_sales]]
-        prediction = model.predict(input_data)[0]
-        
-        similar = game_data[
-            (game_data['NA_Sales'].between(na_sales*0.5, na_sales*1.5)) &
-            (game_data['EU_Sales'].between(eu_sales*0.5, eu_sales*1.5))
-        ].head(3)
-        
-        result = f"**Predicted Global Sales: ${prediction:.2f} million**"
-        
-        if len(similar) > 0:
-            result += "\n\n**Similar Games:**"
-            for idx, row in similar.iterrows():
-                result += f"\n{row['Name']}: ${row['Global_Sales']:.1f}M"
-        
-        return result
-        
-    except Exception as e:
-        return f"Error: {str(e)}"
+    similar = game_data[
+        (game_data['NA_Sales'].between(na_sales*0.5, na_sales*1.5)) &
+        (game_data['EU_Sales'].between(eu_sales*0.5, eu_sales*1.5))
+    ].head(3)
+    
+    result = f"**Predicted Global Sales: ${prediction:.2f} million**"
+    
+    if len(similar) > 0:
+        result += "\n\n**Similar Games:**"
+        for idx, row in similar.iterrows():
+            result += f"\n{row['Name']}: ${row['Global_Sales']:.1f}M"
+    
+    return result
 
-with gr.Blocks(title="Game Sales Predictor", theme=gr.themes.Soft()) as demo:
+with gr.Blocks(theme=gr.themes.Soft()) as demo:
     gr.Markdown("# Video Game Sales Predictor")
     
     with gr.Row():
